@@ -14,26 +14,13 @@ import (
 // Note: is_super_admin is intentionally excluded to prevent mass assignment.
 // Super admin status changes are handled via parseSuperAdminField.
 type UserRequest struct {
-	Email    string     `json:"email"`
-	Password string     `json:"password"`
-	FullName string     `json:"full_name"`
-	RoleID   *uuid.UUID `json:"role_id"`
-	IsActive *bool      `json:"is_active"`
-}
-
-// superAdminField is used to extract is_super_admin separately from the request body.
-// Only super admins can use this field.
-type superAdminField struct {
-	IsSuperAdmin *bool `json:"is_super_admin"`
-}
-
-// parseSuperAdminField extracts is_super_admin from the raw request body.
-func parseSuperAdminField(r *fastglue.Request) *bool {
-	var f superAdminField
-	if err := r.Decode(&f, "json"); err != nil {
-		return nil
-	}
-	return f.IsSuperAdmin
+	Email        string     `json:"email"`
+	Password     string     `json:"password"`
+	FullName     string     `json:"full_name"`
+	RoleID       *uuid.UUID `json:"role_id"`
+	IsActive     *bool      `json:"is_active"`
+	IsSuperAdmin *bool      `json:"is_super_admin"`
+	OrgID        string     `json:"organization_id"`
 }
 
 // UserResponse represents the response for a user (without sensitive data)
@@ -227,7 +214,10 @@ func (a *App) CreateUser(r *fastglue.Request) error {
 	if req.Email == "" || req.Password == "" || req.FullName == "" {
 		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Email, password, and full_name are required", nil, "")
 	}
-
+	if req.OrgID == "" {
+		return r.SendErrorEnvelope(fasthttp.StatusBadRequest, "Organization ID is required", nil, "")
+	}
+	argID, err := uuid.Parse(req.OrgID)
 	// Determine role
 	var roleID *uuid.UUID
 	if req.RoleID != nil {
@@ -318,7 +308,8 @@ func (a *App) CreateUser(r *fastglue.Request) error {
 	}
 
 	user := models.User{
-		OrganizationID: orgID,
+		// OrganizationID: orgID,
+		OrganizationID: argID,
 		Email:          req.Email,
 		PasswordHash:   string(hashedPassword),
 		FullName:       req.FullName,
@@ -804,7 +795,7 @@ func (a *App) ListMyOrganizations(r *fastglue.Request) error {
 		return r.SendErrorEnvelope(fasthttp.StatusInternalServerError, "Failed to list organizations", nil, "")
 	}
 
-	response := make([]MyOrganizationResponse, 0, len(userOrgs))
+	response := make([]MyOrganizationResponse, 0, len(userOrg))
 	for _, uo := range userOrgs {
 		item := MyOrganizationResponse{
 			OrganizationID: uo.OrganizationID,
@@ -896,10 +887,10 @@ func (a *App) UpdateAvailability(r *fastglue.Request) error {
 	}
 
 	return r.SendEnvelope(map[string]interface{}{
-		"message":             "Availability updated successfully",
-		"is_available":        user.IsAvailable,
-		"status":              status,
-		"break_started_at":    breakStartedAt,
-		"transfers_to_queue":  transfersReturned,
+		"message":            "Availability updated successfully",
+		"is_available":       user.IsAvailable,
+		"status":             status,
+		"break_started_at":   breakStartedAt,
+		"transfers_to_queue": transfersReturned,
 	})
 }

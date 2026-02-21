@@ -701,8 +701,14 @@ func setupRoutes(g *fastglue.Fastglue, app *handlers.App, lo logf.Logger, basePa
 	// Organization Settings
 	g.GET("/api/org/settings", app.GetOrganizationSettings)
 	g.PUT("/api/org/settings", app.UpdateOrganizationSettings)
+<<<<<<< HEAD
+	g.POST("/api/org/insert", app.CreateOrganization)
+	g.GET("/api/org/organizations", app.ListOrganizations)
+	// Organizations (super admin only)
+=======
 
 	// Organizations
+>>>>>>> e6e6e6823a2cc4fe5e9f8f9459673a6031b32b8b
 	g.GET("/api/organizations", app.ListOrganizations)
 	g.POST("/api/organizations", app.CreateOrganization)
 	g.GET("/api/organizations/current", app.GetCurrentOrganization)
