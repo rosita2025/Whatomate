@@ -1,8 +1,13 @@
 import { test, expect, request as playwrightRequest } from '@playwright/test'
 import { Client } from 'pg'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'url'
 import { loginAsAdmin, ApiHelper } from '../../helpers'
 import { ChatPage } from '../../pages'
 import { createTestScope } from '../../framework'
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
 /**
  * Chat bubble rendering — driven through the chat UI.
@@ -324,5 +329,85 @@ test.describe('Sending a text message via the UI', () => {
 
     // The composer should be cleared after a successful send.
     await expect(composer).toHaveValue('')
+  })
+})
+
+test.describe('Chat sticker bubble', () => {
+  test.describe.configure({ mode: 'serial' })
+  test.setTimeout(60_000)
+
+  let contactId: string
+  let orgId: string
+  let accountName: string
+
+  test.beforeAll(async () => {
+    // Create the uploads/images directory and a dummy sticker WebP file
+    const uploadsDir = path.resolve(__dirname, '../../../../uploads/images')
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true })
+    }
+    const webpBase64 = 'UklGRkAAAABXRUJQVlA4WAoAAAAQAAAAAAAAAAAAQUxQSAIAAAAAAFZQOCAYAAAAUA0AnQEqAQABAAFAObwlhAL4APgA/vwAAA=='
+    fs.writeFileSync(path.join(uploadsDir, 'test-sticker.webp'), Buffer.from(webpBase64, 'base64'))
+
+    const ctx = await playwrightRequest.newContext()
+    const api = new ApiHelper(ctx)
+    await api.loginAsAdmin()
+
+    const phone = scope.phone()
+    const contact = await api.createContact(phone, scope.name('stk-contact'))
+    contactId = contact.id
+
+    const orgRows = await execSQL(
+      `SELECT organization_id FROM contacts WHERE id = '${contactId}'`,
+    )
+    orgId = orgRows[0]!.organization_id as string
+
+    // Reuse or create a WhatsApp account
+    const accounts = await api.getWhatsAppAccounts().catch(() => [] as { name: string }[])
+    if (accounts.length > 0) {
+      accountName = accounts[0]!.name
+    } else {
+      const acc = await api.createWhatsAppAccount({
+        name: scope.name('acc').toLowerCase().replace(/\s/g, '-'),
+        phone_id: `phone-${Date.now()}`,
+        business_id: `biz-${Date.now()}`,
+        access_token: 'test-token-bubbles',
+      })
+      accountName = acc.name
+    }
+    await execSQL(
+      `UPDATE contacts SET whats_app_account = '${accountName}' WHERE id = '${contactId}'`,
+    )
+
+    await ctx.dispose()
+  })
+
+  test.afterAll(async () => {
+    const filePath = path.resolve(__dirname, '../../../../uploads/images/test-sticker.webp')
+    if (fs.existsSync(filePath)) {
+      fs.unlinkSync(filePath)
+    }
+  })
+
+  test('incoming sticker message renders as an image bubble with sticker attributes', async ({ page }) => {
+    const rows = await execSQL(`
+      INSERT INTO messages (id, organization_id, whats_app_account, contact_id, direction, message_type, content, media_url, media_mime_type, status, created_at, updated_at)
+      VALUES (gen_random_uuid(), '${orgId}', '${accountName}', '${contactId}', 'incoming', 'sticker', '', 'images/test-sticker.webp', 'image/webp', 'received', NOW() - INTERVAL '5 minutes', NOW())
+      RETURNING id::text AS id
+    `)
+    const stickerMessageId = rows[0]!.id as string
+
+    await loginAsAdmin(page)
+    const chatPage = new ChatPage(page)
+    await chatPage.goto(contactId)
+
+    const bubble = page.locator(`#message-${stickerMessageId} .chat-bubble`)
+    await expect(bubble).toBeVisible({ timeout: 10_000 })
+    await expect(bubble).toHaveClass(/chat-bubble-incoming/)
+
+    const img = bubble.locator('img[alt="Sticker"]')
+    await expect(img).toBeVisible()
+    const src = await img.getAttribute('src')
+    expect(src).toContain(`/api/media/${stickerMessageId}`)
   })
 })
