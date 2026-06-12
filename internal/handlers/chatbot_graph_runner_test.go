@@ -1368,3 +1368,34 @@ func TestRunChatGraph_Prompt_NoRegexAcceptsAnything(t *testing.T) {
 	assert.Equal(t, models.SessionStatusCompleted, session.Status)
 	assert.Equal(t, "literally anything", session.SessionData["email"])
 }
+
+func TestRunChatGraph_TriggerMessageAndLastMessageStored(t *testing.T) {
+	app, org, account, contact, session := newGraphTestFixtures(t)
+
+	flow := &models.ChatbotFlow{
+		BaseModel:       models.BaseModel{ID: uuid.New()},
+		OrganizationID:  org.ID,
+		WhatsAppAccount: account.Name,
+		Name:            "trigger-msg-test",
+		IsEnabled:       true,
+		Graph: models.JSONB{
+			"version":    2,
+			"entry_node": "m1",
+			"nodes": []any{
+				map[string]any{"id": "m1", "type": "message", "config": map[string]any{"message": "Hello!"}},
+				map[string]any{"id": "end", "type": "end"},
+			},
+			"edges": []any{
+				map[string]any{"from": "m1", "to": "end", "condition": "default"},
+			},
+		},
+	}
+	require.NoError(t, app.DB.Create(flow).Error)
+
+	// First execution (trigger)
+	require.NoError(t, app.runChatGraph(account, contact, session, flow, "Hello Chatbot", "", nil))
+	require.NoError(t, app.DB.First(session, session.ID).Error)
+
+	assert.Equal(t, "Hello Chatbot", session.SessionData["trigger_message"], "should store trigger message on first entry")
+	assert.Equal(t, "Hello Chatbot", session.SessionData["last_message"], "should store last message")
+}
